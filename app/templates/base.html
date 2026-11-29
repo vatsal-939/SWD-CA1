@@ -63,6 +63,14 @@
                         <li class="nav-item">
                             <a class="nav-link" href="{{ url_for('records.list_records') }}">Medical Records</a>
                         </li>
+                        {% if session.get('role') == 'admin' %}
+                            <li class="nav-item">
+                                <a class="nav-link text-warning" href="{{ url_for('admin.list_users') }}">User Management</a>
+                            </li>
+                            <li class="nav-item">
+                                <a class="nav-link text-warning" href="{{ url_for('admin.list_audit_logs') }}">Audit Logs</a>
+                            </li>
+                        {% endif %}
                     {% endif %}
                 </ul>
 

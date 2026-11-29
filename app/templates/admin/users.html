@@ -1,0 +1,94 @@
+{% extends "base.html" %}
+{% block title %}User Management - MedVault Admin{% endblock %}
+
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-4">
+    <div>
+        <h2 class="mb-1 text-danger">&#128100; User Management</h2>
+        <p class="text-muted small mb-0">Inspect user accounts, manage RBAC privileges, and handle brute-force account lockouts.</p>
+    </div>
+</div>
+
+<!-- Search Users Card -->
+<div class="card mb-4 p-3 bg-white">
+    <form method="GET" action="{{ url_for('admin.list_users') }}" class="row g-2 align-items-center">
+        <div class="col-md-9">
+            <input type="text" name="q" class="form-control form-control-sm" placeholder="Search by username, email, or full name..." value="{{ search_query }}">
+        </div>
+        <div class="col-md-3 d-flex gap-2">
+            <button type="submit" class="btn btn-secondary btn-sm flex-fill">Search</button>
+            {% if search_query %}
+                <a href="{{ url_for('admin.list_users') }}" class="btn btn-outline-secondary btn-sm">Clear</a>
+            {% endif %}
+        </div>
+    </form>
+</div>
+
+<!-- Users Table -->
+<div class="card bg-white">
+    <div class="table-responsive">
+        <table class="table table-hover align-middle mb-0">
+            <thead class="table-light">
+                <tr>
+                    <th scope="col">ID</th>
+                    <th scope="col">User</th>
+                    <th scope="col">Email</th>
+                    <th scope="col">Current Role</th>
+                    <th scope="col">Security Status</th>
+                    <th scope="col">Member Since</th>
+                    <th scope="col" class="text-end">Administrative Actions</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for u in users %}
+                    <tr>
+                        <td><span class="badge bg-light text-dark border">#{{ u.id }}</span></td>
+                        <td>
+                            <div class="fw-semibold">{{ u.full_name }}</div>
+                            <span class="text-muted small">@{{ u.username }}</span>
+                        </td>
+                        <td class="small">{{ u.email }}</td>
+                        <td>
+                            <span class="badge {% if u.role == 'admin' %}bg-danger{% elif u.role == 'doctor' %}bg-success{% else %}bg-primary{% endif %} text-uppercase">
+                                {{ u.role }}
+                            </span>
+                        </td>
+                        <td>
+                            {% if u.lockout_until %}
+                                <span class="badge bg-danger">Locked Out</span>
+                                <div class="small text-danger">Until: {{ u.lockout_until }}</div>
+                            {% elif u.failed_login_attempts > 0 %}
+                                <span class="badge bg-warning text-dark">{{ u.failed_login_attempts }} Failed Attempt(s)</span>
+                            {% else %}
+                                <span class="badge bg-success-subtle text-success-emphasis border border-success-subtle">Normal</span>
+                            {% endif %}
+                        </td>
+                        <td class="small text-muted">{{ u.created_at }}</td>
+                        <td class="text-end text-nowrap">
+                            <!-- Unlock Button if locked -->
+                            {% if u.lockout_until or u.failed_login_attempts > 0 %}
+                                <form method="POST" action="{{ url_for('admin.unlock_user', user_id=u.id) }}" class="d-inline">
+                                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                    <button type="submit" class="btn btn-sm btn-outline-warning py-0" title="Reset failed attempts & unlock">
+                                        Unlock
+                                    </button>
+                                </form>
+                            {% endif %}
+
+                            <!-- Role Change Form Dropdown -->
+                            <form method="POST" action="{{ url_for('admin.change_user_role', user_id=u.id) }}" class="d-inline ms-1">
+                                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                <select name="role" class="form-select form-select-sm d-inline-block w-auto py-0" onchange="this.form.submit()">
+                                    <option value="patient" {% if u.role == 'patient' %}selected{% endif %}>Patient</option>
+                                    <option value="doctor" {% if u.role == 'doctor' %}selected{% endif %}>Doctor</option>
+                                    <option value="admin" {% if u.role == 'admin' %}selected{% endif %}>Admin</option>
+                                </select>
+                            </form>
+                        </td>
+                    </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endblock %}

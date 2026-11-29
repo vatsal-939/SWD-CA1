@@ -29,8 +29,10 @@ def create_app(config_class=Config):
     # Register Blueprints
     from app.auth import auth_bp
     from app.records import records_bp
+    from app.admin import admin_bp
     app.register_blueprint(auth_bp, url_prefix='/auth')
     app.register_blueprint(records_bp)
+    app.register_blueprint(admin_bp)
 
     # Security Headers Middleware (Defends against Clickjacking, MIME-sniffing, XSS)
     @app.after_request
