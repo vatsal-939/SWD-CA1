@@ -1,0 +1,104 @@
+{% extends "base.html" %}
+{% block title %}Security Audit Logs - MedVault Admin{% endblock %}
+
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-4">
+    <div>
+        <h2 class="mb-1 text-dark">&#128274; Security Audit Trail</h2>
+        <p class="text-muted small mb-0">Immutable records of authentication events, access control violations, and CRUD activities.</p>
+    </div>
+</div>
+
+<!-- Filters Card -->
+<div class="card mb-4 p-3 bg-white">
+    <form method="GET" action="{{ url_for('admin.list_audit_logs') }}" class="row g-2 align-items-center">
+        <div class="col-md-3">
+            <select name="status" class="form-select form-select-sm">
+                <option value="">-- All Statuses --</option>
+                <option value="SUCCESS" {% if status_filter == 'SUCCESS' %}selected{% endif %}>SUCCESS</option>
+                <option value="FAILURE" {% if status_filter == 'FAILURE' %}selected{% endif %}>FAILURE</option>
+                <option value="WARNING" {% if status_filter == 'WARNING' %}selected{% endif %}>WARNING</option>
+                <option value="BLOCKED" {% if status_filter == 'BLOCKED' %}selected{% endif %}>BLOCKED</option>
+            </select>
+        </div>
+
+        <div class="col-md-3">
+            <select name="action" class="form-select form-select-sm">
+                <option value="">-- All Actions --</option>
+                {% for act in distinct_actions %}
+                    <option value="{{ act['action'] }}" {% if action_filter == act['action'] %}selected{% endif %}>
+                        {{ act['action'] }}
+                    </option>
+                {% endfor %}
+            </select>
+        </div>
+
+        <div class="col-md-4">
+            <input type="text" name="q" class="form-control form-control-sm" placeholder="Search by username, IP, or details..." value="{{ search_query }}">
+        </div>
+
+        <div class="col-md-2 d-flex gap-2">
+            <button type="submit" class="btn btn-secondary btn-sm flex-fill">Filter</button>
+            {% if status_filter or action_filter or search_query %}
+                <a href="{{ url_for('admin.list_audit_logs') }}" class="btn btn-outline-secondary btn-sm">Clear</a>
+            {% endif %}
+        </div>
+    </form>
+</div>
+
+<!-- Audit Trail Table -->
+<div class="card bg-white">
+    <div class="table-responsive">
+        <table class="table table-sm table-hover align-middle mb-0 font-monospace" style="font-size: 0.85rem;">
+            <thead class="table-light">
+                <tr>
+                    <th scope="col">ID</th>
+                    <th scope="col">Timestamp</th>
+                    <th scope="col">Status</th>
+                    <th scope="col">Action</th>
+                    <th scope="col">User</th>
+                    <th scope="col">Client IP</th>
+                    <th scope="col">Event Details</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% if logs %}
+                    {% for l in logs %}
+                        <tr>
+                            <td>#{{ l.id }}</td>
+                            <td class="text-nowrap text-muted">{{ l.timestamp }}</td>
+                            <td>
+                                {% if l.status == 'SUCCESS' %}
+                                    <span class="badge bg-success">SUCCESS</span>
+                                {% elif l.status == 'FAILURE' %}
+                                    <span class="badge bg-danger">FAILURE</span>
+                                {% elif l.status == 'BLOCKED' %}
+                                    <span class="badge bg-dark">BLOCKED</span>
+                                {% else %}
+                                    <span class="badge bg-warning text-dark">WARNING</span>
+                                {% endif %}
+                            </td>
+                            <td class="fw-bold">{{ l.action }}</td>
+                            <td>
+                                {% if l.username %}
+                                    <span class="badge bg-secondary">{{ l.username }}</span>
+                                {% else %}
+                                    <span class="text-muted">Anonymous</span>
+                                {% endif %}
+                            </td>
+                            <td class="text-nowrap">{{ l.ip_address }}</td>
+                            <td class="text-break">{{ l.details }}</td>
+                        </tr>
+                    {% endfor %}
+                {% else %}
+                    <tr>
+                        <td colspan="7" class="text-center py-4 text-muted font-sans-serif">
+                            <em>No security audit logs match the specified criteria.</em>
+                        </td>
+                    </tr>
+                {% endif %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endblock %}
