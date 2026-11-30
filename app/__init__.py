@@ -58,9 +58,15 @@ def create_app(config_class=Config):
         return response
 
     # Custom Error Handlers (Prevents stack trace / information leakage)
+    from flask_wtf.csrf import CSRFError
+
+    @app.errorhandler(CSRFError)
+    def handle_csrf_error(e):
+        return render_template('errors/400.html', error=f"CSRF Validation Failed: {e.description}"), 400
+
     @app.errorhandler(400)
     def bad_request(e):
-        return render_template('errors/400.html'), 400
+        return render_template('errors/400.html', error=getattr(e, 'description', None)), 400
 
     @app.errorhandler(403)
     def forbidden(e):
