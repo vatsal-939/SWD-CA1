@@ -1,5 +1,7 @@
+import re
 import pytest
 from app.database import query_db
+
 
 def test_security_headers_present(client):
     """Ensure essential security headers are sent in every response."""
@@ -11,17 +13,22 @@ def test_security_headers_present(client):
     assert response.headers.get('Referrer-Policy') == 'strict-origin-when-cross-origin'
 
 
+def test_public_registration_disabled(client):
+    """Closed Enrollment: Public /auth/register endpoint must not exist."""
+    response = client.get('/auth/register')
+    assert response.status_code == 404
+
+
 def test_successful_login(client):
     """Test valid credential authentication and session establishment."""
     response = client.post('/auth/login', data={
-        'username': 'dr_smith',
-        'password': 'DoctorPass123!@#'
+        'username': 'dr.mehta',
+        'password': 'MehtaDoc99!@#'
     }, follow_redirects=True)
 
     assert response.status_code == 200
-    assert b"Welcome back, Dr. Alice Smith, MD" in response.data
-    
-    # Check session cookie attributes
+    assert b"Dr. Kabir Mehta, MD" in response.data
+
     cookies = response.headers.getlist('Set-Cookie')
     assert any('HttpOnly' in c for c in cookies)
     assert any('SameSite=Strict' in c for c in cookies)
@@ -30,7 +37,7 @@ def test_successful_login(client):
 def test_invalid_password_generic_error(client):
     """Verify system does not disclose account existence and returns generic error."""
     response = client.post('/auth/login', data={
-        'username': 'dr_smith',
+        'username': 'dr.mehta',
         'password': 'WrongPassword123!'
     }, follow_redirects=True)
 
@@ -38,11 +45,10 @@ def test_invalid_password_generic_error(client):
     assert b"Invalid username or password" in response.data
 
 
-def test_account_lockout_after_consecutive_failures(client, app):
+def test_account_lockout_after_consecutive_failures(client):
     """Verify account locks out after 5 consecutive failed attempts."""
-    username = 'john_doe'
+    username = 'liam.oconnor'
 
-    # 4 failed attempts: account should not be locked yet
     for i in range(4):
         res = client.post('/auth/login', data={
             'username': username,
@@ -51,69 +57,88 @@ def test_account_lockout_after_consecutive_failures(client, app):
         assert b"Invalid username or password" in res.data
         assert b"attempt(s) remaining" in res.data
 
-    # 5th failed attempt: triggers lockout
     res_locked = client.post('/auth/login', data={
         'username': username,
-        'password': 'WrongPass_5'
+        'password': 'WrongPass_4'
     }, follow_redirects=True)
     assert b"Your account has been locked for 15 minutes" in res_locked.data
 
-    # 6th attempt with correct password during lockout: must still be blocked!
+    # Attempt with valid password during lockout must still be blocked
     res_blocked = client.post('/auth/login', data={
         'username': username,
-        'password': 'PatientPass123!@#'
+        'password': 'OConnorPat99!@#'
     }, follow_redirects=True)
     assert b"Account is temporarily locked" in res_blocked.data
 
 
-def test_password_complexity_on_registration(client):
-    """Verify registration rejects passwords failing complexity requirements."""
-    # 1. Too short
-    res_short = client.post('/auth/register', data={
-        'full_name': 'Test User',
-        'username': 'testuser1',
-        'email': 'test1@example.com',
-        'password': 'Short1!',
-        'confirm_password': 'Short1!'
+def test_first_time_login_forced_password_change_no_loop(client, app):
+    """
+    Closed Enrollment Workflow Test:
+    1. Admin provisions a new user and receives a one-time temporary password.
+    2. First login redirects to /auth/change-password and blocks dashboard access until changed.
+    3. Changing password clears must_change_password=0 and opens the dashboard.
+    4. Subsequent logins go straight to the dashboard with zero loop.
+    """
+    # 1. Admin logs in and provisions a new patient
+    client.post('/auth/login', data={'username': 'nadia.brennan', 'password': 'AdminClinic99!@#'}, follow_redirects=True)
+    res_create = client.post('/admin/users/create', data={
+        'full_name': 'Maya Silva',
+        'username': 'maya.silva',
+        'email': 'maya.silva@mail.example',
+        'role': 'patient'
     }, follow_redirects=True)
-    assert b"at least 12 characters" in res_short.data
+    assert res_create.status_code == 200
+    assert b"maya.silva" in res_create.data
 
-    # 2. Missing uppercase
-    res_no_upper = client.post('/auth/register', data={
-        'full_name': 'Test User',
-        'username': 'testuser2',
-        'email': 'test2@example.com',
-        'password': 'lowercase1234!@#',
-        'confirm_password': 'lowercase1234!@#'
-    }, follow_redirects=True)
-    assert b"uppercase letter" in res_no_upper.data
+    # Extract temp password from the one-time credential pop-up modal HTML
+    match = re.search(rb'Temporary Password \(Shown Once\)</span>\s*<span[^>]*>([^<]+)</span>', res_create.data)
+    assert match is not None
+    temp_password = match.group(1).decode('utf-8').strip()
 
-    # 3. Missing digit
-    res_no_digit = client.post('/auth/register', data={
-        'full_name': 'Test User',
-        'username': 'testuser3',
-        'email': 'test3@example.com',
-        'password': 'NoDigitPassword!@#',
-        'confirm_password': 'NoDigitPassword!@#'
-    }, follow_redirects=True)
-    assert b"at least one digit" in res_no_digit.data
+    client.get('/auth/logout')
 
-    # 4. Missing special character
-    res_no_special = client.post('/auth/register', data={
-        'full_name': 'Test User',
-        'username': 'testuser4',
-        'email': 'test4@example.com',
-        'password': 'NoSpecialChar1234',
-        'confirm_password': 'NoSpecialChar1234'
+    # 2. First-time login with temporary password -> forced to change password
+    res_first = client.post('/auth/login', data={
+        'username': 'maya.silva',
+        'password': temp_password
     }, follow_redirects=True)
-    assert b"special character" in res_no_special.data
+    assert res_first.status_code == 200
+    assert b"First-Time Password Setup" in res_first.data
 
-    # 5. Compliant password succeeds
-    res_success = client.post('/auth/register', data={
-        'full_name': 'Test User',
-        'username': 'testuser_ok',
-        'email': 'testok@example.com',
-        'password': 'ValidPassword123!@#',
-        'confirm_password': 'ValidPassword123!@#'
+    # Attempting to bypass directly to dashboard must redirect back to change-password
+    res_bypass = client.get('/auth/dashboard', follow_redirects=True)
+    assert b"First-Time Password Setup" in res_bypass.data
+
+    # Weak password must be rejected
+    res_weak = client.post('/auth/change-password', data={
+        'current_password': temp_password,
+        'new_password': 'short',
+        'confirm_password': 'short'
     }, follow_redirects=True)
-    assert b"Account registered successfully" in res_success.data
+    assert b"at least 12 characters" in res_weak.data
+
+    # 3. Valid personal password change succeeds and reaches dashboard
+    new_personal_pw = "MayaPersonal2026!@#"
+    res_changed = client.post('/auth/change-password', data={
+        'current_password': temp_password,
+        'new_password': new_personal_pw,
+        'confirm_password': new_personal_pw
+    }, follow_redirects=True)
+    assert res_changed.status_code == 200
+    assert b"Password updated successfully" in res_changed.data
+    assert b"Maya Silva" in res_changed.data
+
+    # Verify DB flag is now 0
+    with app.app_context():
+        user = query_db("SELECT must_change_password FROM users WHERE username = 'maya.silva'", one=True)
+        assert user['must_change_password'] == 0
+
+    # 4. Logout and log back in: must go straight to dashboard (NO loop!)
+    client.get('/auth/logout')
+    res_second_login = client.post('/auth/login', data={
+        'username': 'maya.silva',
+        'password': new_personal_pw
+    }, follow_redirects=True)
+    assert res_second_login.status_code == 200
+    assert b"First-Time Password Setup" not in res_second_login.data
+    assert b"My Medical Records" in res_second_login.data

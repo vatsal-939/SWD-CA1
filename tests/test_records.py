@@ -1,5 +1,6 @@
 import pytest
-from app.database import query_db
+from app.database import query_db, execute_db
+
 
 def login_as(client, username, password):
     """Helper to authenticate test client as a specific user."""
@@ -11,11 +12,10 @@ def login_as(client, username, password):
 
 def test_doctor_create_medical_record(client, app):
     """Verify that a doctor can successfully create a new medical record."""
-    login_as(client, 'dr_smith', 'DoctorPass123!@#')
+    login_as(client, 'dr.mehta', 'MehtaDoc99!@#')
 
-    # Retrieve a valid patient ID
     with app.app_context():
-        patient = query_db("SELECT id FROM users WHERE role = 'patient' LIMIT 1", one=True)
+        patient = query_db("SELECT id FROM users WHERE username = 'liam.oconnor'", one=True)
         patient_id = str(patient['id'])
 
     response = client.post('/records/create', data={
@@ -30,28 +30,45 @@ def test_doctor_create_medical_record(client, app):
     assert b"Acute Bronchitis" in response.data
 
 
+def test_doctor_can_enroll_patient_only(client, app):
+    """Verify a doctor can enroll a new patient and role is forced to patient."""
+    login_as(client, 'dr.mehta', 'MehtaDoc99!@#')
+
+    res = client.post('/records/patients/create', data={
+        'full_name': 'Noah Byrne',
+        'username': 'noah.byrne',
+        'email': 'noah.byrne@mail.example',
+        'role': 'admin'  # Attempted parameter tampering must be ignored
+    }, follow_redirects=True)
+
+    assert res.status_code == 200
+    assert b"Patient Account Provisioned" in res.data
+    assert b"noah.byrne" in res.data
+
+    with app.app_context():
+        user = query_db("SELECT role, must_change_password FROM users WHERE username = 'noah.byrne'", one=True)
+        assert user['role'] == 'patient'
+        assert user['must_change_password'] == 1
+
+
 def test_patient_can_only_read_own_records(client):
     """Verify patient views only their own records and not other patients' records."""
-    # john_doe (patient) logs in
-    login_as(client, 'john_doe', 'PatientPass123!@#')
+    login_as(client, 'liam.oconnor', 'OConnorPat99!@#')
 
     response = client.get('/records/')
     assert response.status_code == 200
-    # John's diagnosis from seed is Hypertension
     assert b"Hypertension (Stage 1)" in response.data
-    # Jane's diagnosis from seed is Allergic Rhinitis; John must NOT see it
     assert b"Seasonal Allergic Rhinitis" not in response.data
 
 
 def test_idor_blocked_on_view_record(client):
     """
     IDOR Security Test:
-    Verify that patient 'john_doe' attempting to access record #2
-    (belonging to 'jane_roe') receives 403 Forbidden.
+    Verify that patient 'liam.oconnor' attempting to access record #2
+    (belonging to 'priya.nair') receives 403 Forbidden.
     """
-    login_as(client, 'john_doe', 'PatientPass123!@#')
+    login_as(client, 'liam.oconnor', 'OConnorPat99!@#')
 
-    # Record 2 belongs to jane_roe
     response = client.get('/records/view/2')
     assert response.status_code == 403
     assert b"Access Denied" in response.data
@@ -59,9 +76,8 @@ def test_idor_blocked_on_view_record(client):
 
 def test_doctor_edit_record_success(client):
     """Verify doctor can edit records authored by them."""
-    login_as(client, 'dr_smith', 'DoctorPass123!@#')
+    login_as(client, 'dr.mehta', 'MehtaDoc99!@#')
 
-    # Record 1 was authored by dr_smith
     response = client.post('/records/edit/1', data={
         'diagnosis': 'Hypertension (Controlled)',
         'treatment_notes': 'Blood pressure stabilized at 120/80. Continue regimen.',
@@ -76,17 +92,17 @@ def test_doctor_edit_record_success(client):
 def test_doctor_cannot_edit_other_doctors_record(client, app):
     """Verify doctor cannot tamper with another doctor's consultation notes (RBAC/IDOR)."""
     with app.app_context():
-        # Create a record authored by dr_patel (ID 3)
-        from app.database import execute_db
+        murphy = query_db("SELECT id FROM users WHERE username = 'dr.murphy'", one=True)
+        liam = query_db("SELECT id FROM users WHERE username = 'liam.oconnor'", one=True)
         rec_id, _ = execute_db(
             """
             INSERT INTO medical_records (patient_id, doctor_id, diagnosis, treatment_notes, prescription)
-            VALUES (4, 3, 'Migraine', 'Rest in dark room', 'Sumatriptan 50mg')
-            """
+            VALUES (?, ?, 'Migraine', 'Rest in dark room', 'Sumatriptan 50mg')
+            """,
+            (liam['id'], murphy['id'])
         )
 
-    # Log in as dr_smith (ID 2), attempt to edit dr_patel's record
-    login_as(client, 'dr_smith', 'DoctorPass123!@#')
+    login_as(client, 'dr.mehta', 'MehtaDoc99!@#')
     response = client.post(f'/records/edit/{rec_id}', data={
         'diagnosis': 'Tampered Diagnosis',
         'treatment_notes': 'Hacked notes',
@@ -96,60 +112,79 @@ def test_doctor_cannot_edit_other_doctors_record(client, app):
     assert response.status_code == 403
 
 
-def test_soft_delete_preserves_audit_trail(client, app):
-    """Verify soft-delete hides record from UI while preserving it in the database with is_deleted=1."""
-    login_as(client, 'dr_smith', 'DoctorPass123!@#')
+def test_soft_delete_and_restore_preserves_audit_trail(client, app):
+    """Verify soft-delete archives record and authorized doctor can restore it."""
+    login_as(client, 'dr.mehta', 'MehtaDoc99!@#')
 
-    # Delete record 1
+    # Archive record 1
     response = client.post('/records/delete/1', follow_redirects=True)
     assert response.status_code == 200
     assert b"archived" in response.data
 
-    # Verify record 1 no longer appears in active list
+    # Verify record 1 is absent from active list, present in archived list
     list_res = client.get('/records/')
     assert b"Hypertension (Stage 1)" not in list_res.data
 
-    # Verify record 1 still exists in SQLite database for audit integrity
+    archived_res = client.get('/records/archived')
+    assert archived_res.status_code == 200
+    assert b"Hypertension (Stage 1)" in archived_res.data
+
+    # Restore record 1
+    restore_res = client.post('/records/restore/1', follow_redirects=True)
+    assert restore_res.status_code == 200
+    assert b"restored to active records" in restore_res.data
+    assert b"Hypertension (Stage 1)" in restore_res.data
+
     with app.app_context():
         record = query_db("SELECT is_deleted FROM medical_records WHERE id = 1", one=True)
-        assert record['is_deleted'] == 1
+        assert record['is_deleted'] == 0
+
+
+def test_doctor_cannot_restore_other_doctors_archived_record(client, app):
+    """Verify doctor cannot restore an archived record authored by another doctor."""
+    with app.app_context():
+        murphy = query_db("SELECT id FROM users WHERE username = 'dr.murphy'", one=True)
+        liam = query_db("SELECT id FROM users WHERE username = 'liam.oconnor'", one=True)
+        rec_id, _ = execute_db(
+            """
+            INSERT INTO medical_records (patient_id, doctor_id, diagnosis, treatment_notes, prescription, is_deleted)
+            VALUES (?, ?, 'Archived Migraine', 'Notes', 'Rx', 1)
+            """,
+            (liam['id'], murphy['id'])
+        )
+
+    login_as(client, 'dr.mehta', 'MehtaDoc99!@#')
+    res = client.post(f'/records/restore/{rec_id}')
+    assert res.status_code == 403
 
 
 def test_sql_injection_resistance_in_search(client):
-    """
-    SQL Injection Test:
-    Submitting classic SQLi payload `' OR '1'='1` or `' UNION SELECT`
-    must be treated as literal string search and not alter the query syntax.
-    """
-    login_as(client, 'john_doe', 'PatientPass123!@#')
+    """SQL Injection Test in search bar."""
+    login_as(client, 'liam.oconnor', 'OConnorPat99!@#')
 
     sqli_payload = "' OR '1'='1' --"
     response = client.get(f'/records/?q={sqli_payload}')
     assert response.status_code == 200
-    # The payload does not match any literal diagnosis, so 0 records found
     assert b"No medical records found" in response.data
-    # Crucially, Jane Roe's record was NOT leaked by the OR clause
     assert b"Seasonal Allergic Rhinitis" not in response.data
 
 
-def test_xss_sanitization_in_medical_notes(client):
-    """
-    XSS Prevention Test:
-    Submitting HTML/JavaScript `<script>alert('XSS')</script>` must be stripped safely.
-    """
-    login_as(client, 'dr_smith', 'DoctorPass123!@#')
+def test_xss_sanitization_in_medical_notes(client, app):
+    """XSS Prevention Test in medical notes."""
+    login_as(client, 'dr.mehta', 'MehtaDoc99!@#')
+
+    with app.app_context():
+        liam = query_db("SELECT id FROM users WHERE username = 'liam.oconnor'", one=True)
 
     xss_payload = "<script>alert('XSS-TEST')</script>Normal Diagnosis"
     response = client.post('/records/create', data={
-        'patient_id': '4',
+        'patient_id': str(liam['id']),
         'diagnosis': xss_payload,
         'treatment_notes': '<b>Bold note</b><img src=x onerror=alert(1)>',
         'prescription': 'None'
     }, follow_redirects=True)
 
     assert response.status_code == 200
-    # Script tag stripped out
     assert b"<script>" not in response.data
     assert b"alert('XSS-TEST')" not in response.data
-    # Safe text retained
     assert b"Normal Diagnosis" in response.data

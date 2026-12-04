@@ -1,5 +1,4 @@
 from datetime import datetime, timedelta, timezone
-import re
 import bcrypt
 from flask import (
     Blueprint, render_template, request, redirect,
@@ -15,89 +14,17 @@ from app import limiter
 auth_bp = Blueprint('auth', __name__)
 
 
-@auth_bp.route('/register', methods=['GET', 'POST'])
-@limiter.limit("10 per hour")
-def register():
-    """Secure user registration endpoint (defaults to patient role)."""
-    if 'user_id' in session:
-        return redirect(url_for('auth.dashboard'))
-
-    if request.method == 'POST':
-        username = sanitize_input(request.form.get('username', '')).lower()
-        email = sanitize_input(request.form.get('email', '')).lower()
-        full_name = sanitize_input(request.form.get('full_name', ''))
-        password = request.form.get('password', '')
-        confirm_password = request.form.get('confirm_password', '')
-
-        # 1. Input Validation
-        if not username or not email or not full_name or not password:
-            flash("All fields are required.", "danger")
-            return render_template('register.html')
-
-        if not re.match(r'^[a-zA-Z0-9_]{3,30}$', username):
-            flash("Username must be between 3 and 30 characters and contain only letters, numbers, and underscores.", "danger")
-            return render_template('register.html')
-
-        # Simple RFC-compliant email regex
-        if not re.match(r'^[\w\.-]+@[\w\.-]+\.\w+$', email):
-            flash("Please enter a valid email address.", "danger")
-            return render_template('register.html')
-
-        if password != confirm_password:
-            flash("Passwords do not match.", "danger")
-            return render_template('register.html')
-
-        # 2. Password Complexity Validation
-        is_valid, msg = validate_password_complexity(password)
-        if not is_valid:
-            flash(msg, "danger")
-            return render_template('register.html')
-
-        # 3. Check for existing username or email using parameterized query
-        existing = query_db(
-            "SELECT id FROM users WHERE username = ? OR email = ?",
-            (username, email),
-            one=True
-        )
-        if existing:
-            flash("An account with that username or email already exists.", "warning")
-            return render_template('register.html')
-
-        # 4. Hash password with bcrypt
-        salt = bcrypt.gensalt(rounds=12)
-        password_hash = bcrypt.hashpw(password.encode('utf-8'), salt).decode('utf-8')
-
-        # 5. Insert new user with default 'patient' role (strict privilege separation)
-        try:
-            execute_db(
-                """
-                INSERT INTO users (username, email, password_hash, role, full_name)
-                VALUES (?, ?, ?, 'patient', ?)
-                """,
-                (username, email, password_hash, full_name)
-            )
-            log_security_event(
-                action="USER_REGISTRATION",
-                details=f"New patient account registered: {username} ({email})",
-                status="SUCCESS"
-            )
-            flash("Account registered successfully! You can now log in.", "success")
-            return redirect(url_for('auth.login'))
-        except Exception as e:
-            flash("An error occurred during registration. Please try again.", "danger")
-            return render_template('register.html')
-
-    return render_template('register.html')
-
-
 @auth_bp.route('/login', methods=['GET', 'POST'])
 @limiter.limit("15 per minute")
 def login():
     """
     Secure login endpoint with rate limiting, bcrypt verification,
-    account lockout, and session fixation prevention.
+    account lockout, session fixation prevention, and first-time
+    forced password change enforcement.
     """
     if 'user_id' in session:
+        if session.get('must_change_password'):
+            return redirect(url_for('auth.change_password'))
         return redirect(url_for('auth.dashboard'))
 
     if request.method == 'POST':
@@ -108,7 +35,6 @@ def login():
             flash("Both username and password are required.", "danger")
             return render_template('login.html')
 
-        # Fetch user securely using parameterized query
         user = query_db(
             "SELECT * FROM users WHERE username = ?",
             (username,),
@@ -132,10 +58,13 @@ def login():
                     status="BLOCKED",
                     user_id=user['id']
                 )
-                flash(f"Account is temporarily locked due to multiple failed login attempts. Please try again in {remaining_mins} minute(s).", "danger")
+                flash(
+                    f"Account is temporarily locked due to multiple failed login attempts. "
+                    f"Please try again in {remaining_mins} minute(s).",
+                    "danger"
+                )
                 return render_template('login.html')
             elif lockout_time and now >= lockout_time:
-                # Lockout period expired: reset counter
                 execute_db(
                     "UPDATE users SET failed_login_attempts = 0, lockout_until = NULL WHERE id = ?",
                     (user['id'],)
@@ -153,7 +82,6 @@ def login():
                 is_authenticated = False
 
         if not user or not is_authenticated:
-            # Handle failed login
             if user:
                 new_attempts = user['failed_login_attempts'] + 1
                 max_attempts = current_app.config.get('MAX_FAILED_LOGIN_ATTEMPTS', 5)
@@ -171,7 +99,10 @@ def login():
                         status="WARNING",
                         user_id=user['id']
                     )
-                    flash(f"Too many failed login attempts. Your account has been locked for {lockout_mins} minutes.", "danger")
+                    flash(
+                        f"Too many failed login attempts. Your account has been locked for {lockout_mins} minutes.",
+                        "danger"
+                    )
                 else:
                     execute_db(
                         "UPDATE users SET failed_login_attempts = ? WHERE id = ?",
@@ -184,9 +115,11 @@ def login():
                         user_id=user['id']
                     )
                     attempts_left = max_attempts - new_attempts
-                    flash(f"Invalid username or password. {attempts_left} attempt(s) remaining before account lockout.", "danger")
+                    flash(
+                        f"Invalid username or password. {attempts_left} attempt(s) remaining before account lockout.",
+                        "danger"
+                    )
             else:
-                # Generic message to prevent username enumeration
                 log_security_event(
                     action="LOGIN_FAILURE_UNKNOWN_USER",
                     details=f"Failed login attempt for non-existent username: '{username}'",
@@ -202,12 +135,15 @@ def login():
             (user['id'],)
         )
 
+        must_change = bool(user['must_change_password'])
+
         # Defend against Session Fixation: clear previous session entirely
         session.clear()
         session['user_id'] = user['id']
         session['username'] = user['username']
         session['role'] = user['role']
         session['full_name'] = user['full_name']
+        session['must_change_password'] = must_change
         session.permanent = True
 
         log_security_event(
@@ -217,10 +153,81 @@ def login():
             user_id=user['id']
         )
 
-        flash(f"Welcome back, {user['full_name']}!", "success")
+        if must_change:
+            flash("Welcome! Since this is your first login with a temporary password, please set a new personal password.", "warning")
+            return redirect(url_for('auth.change_password'))
+
+        flash(f"Welcome back, {user['full_name']}.", "success")
         return redirect(url_for('auth.dashboard'))
 
     return render_template('login.html')
+
+
+@auth_bp.route('/change-password', methods=['GET', 'POST'])
+@login_required
+def change_password():
+    """
+    Allows an authenticated user to change their password.
+    Mandatory on first login when must_change_password = 1; clears the flag
+    in both SQLite and the active session upon completion so it never loops.
+    """
+    user_id = session.get('user_id')
+    is_forced = bool(session.get('must_change_password'))
+
+    if request.method == 'POST':
+        current_password = request.form.get('current_password', '')
+        new_password = request.form.get('new_password', '')
+        confirm_password = request.form.get('confirm_password', '')
+
+        if not current_password or not new_password or not confirm_password:
+            flash("All password fields are required.", "danger")
+            return render_template('change_password.html', is_forced=is_forced)
+
+        user = query_db("SELECT id, username, password_hash FROM users WHERE id = ?", (user_id,), one=True)
+        if not user or not bcrypt.checkpw(current_password.encode('utf-8'), user['password_hash'].encode('utf-8')):
+            log_security_event(
+                action="PASSWORD_CHANGE_FAILED",
+                details=f"Incorrect current password provided during password change for '{session.get('username')}'",
+                status="FAILURE",
+                user_id=user_id
+            )
+            flash("Your current (temporary) password is incorrect.", "danger")
+            return render_template('change_password.html', is_forced=is_forced)
+
+        if new_password != confirm_password:
+            flash("New password and confirmation do not match.", "danger")
+            return render_template('change_password.html', is_forced=is_forced)
+
+        if new_password == current_password:
+            flash("Your new password must be different from your temporary password.", "danger")
+            return render_template('change_password.html', is_forced=is_forced)
+
+        is_valid, msg = validate_password_complexity(new_password)
+        if not is_valid:
+            flash(msg, "danger")
+            return render_template('change_password.html', is_forced=is_forced)
+
+        # Hash new password and clear must_change_password flag permanently
+        salt = bcrypt.gensalt(rounds=12)
+        new_hash = bcrypt.hashpw(new_password.encode('utf-8'), salt).decode('utf-8')
+
+        execute_db(
+            "UPDATE users SET password_hash = ?, must_change_password = 0 WHERE id = ?",
+            (new_hash, user_id)
+        )
+        session['must_change_password'] = False
+
+        log_security_event(
+            action="PASSWORD_CHANGED",
+            details=f"User '{user['username']}' updated password and cleared first-time flag",
+            status="SUCCESS",
+            user_id=user_id
+        )
+
+        flash("Password updated successfully. You now have full access to your dashboard.", "success")
+        return redirect(url_for('auth.dashboard'))
+
+    return render_template('change_password.html', is_forced=is_forced)
 
 
 @auth_bp.route('/logout')
@@ -228,7 +235,7 @@ def logout():
     """Secure logout: invalidates session on server side."""
     user_id = session.get('user_id')
     username = session.get('username')
-    
+
     if user_id:
         log_security_event(
             action="LOGOUT",
@@ -249,16 +256,33 @@ def dashboard():
     user_role = session.get('role')
     user_id = session.get('user_id')
 
-    # Fetch summary stats based on role
     stats = {}
     if user_role == 'admin':
         stats['total_users'] = query_db("SELECT COUNT(*) FROM users", one=True)[0]
         stats['total_records'] = query_db("SELECT COUNT(*) FROM medical_records WHERE is_deleted = 0", one=True)[0]
+        stats['archived_records'] = query_db("SELECT COUNT(*) FROM medical_records WHERE is_deleted = 1", one=True)[0]
         stats['recent_logs'] = query_db("SELECT COUNT(*) FROM audit_logs", one=True)[0]
     elif user_role == 'doctor':
-        stats['total_patients'] = query_db("SELECT COUNT(DISTINCT patient_id) FROM medical_records WHERE doctor_id = ? AND is_deleted = 0", (user_id,), one=True)[0]
-        stats['my_records'] = query_db("SELECT COUNT(*) FROM medical_records WHERE doctor_id = ? AND is_deleted = 0", (user_id,), one=True)[0]
+        stats['total_patients'] = query_db(
+            "SELECT COUNT(DISTINCT patient_id) FROM medical_records WHERE doctor_id = ? AND is_deleted = 0",
+            (user_id,),
+            one=True
+        )[0]
+        stats['my_records'] = query_db(
+            "SELECT COUNT(*) FROM medical_records WHERE doctor_id = ? AND is_deleted = 0",
+            (user_id,),
+            one=True
+        )[0]
+        stats['archived_records'] = query_db(
+            "SELECT COUNT(*) FROM medical_records WHERE doctor_id = ? AND is_deleted = 1",
+            (user_id,),
+            one=True
+        )[0]
     else:  # patient
-        stats['my_records'] = query_db("SELECT COUNT(*) FROM medical_records WHERE patient_id = ? AND is_deleted = 0", (user_id,), one=True)[0]
+        stats['my_records'] = query_db(
+            "SELECT COUNT(*) FROM medical_records WHERE patient_id = ? AND is_deleted = 0",
+            (user_id,),
+            one=True
+        )[0]
 
     return render_template('dashboard.html', stats=stats)

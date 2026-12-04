@@ -1,10 +1,14 @@
+import re
+import bcrypt
 from flask import (
     Blueprint, render_template, request, redirect,
-    url_for, flash, session, abort
+    url_for, flash, session
 )
 from app.database import query_db, execute_db
 from app.logger import log_security_event
-from app.security_utils import login_required, role_required, sanitize_input
+from app.security_utils import (
+    login_required, role_required, sanitize_input, generate_temp_password
+)
 
 admin_bp = Blueprint('admin', __name__, url_prefix='/admin')
 
@@ -21,10 +25,11 @@ def enforce_admin_access():
 def list_users():
     """List all registered system users with account status and roles."""
     search_query = sanitize_input(request.args.get('q', '')).strip()
-    
+    provisioned_creds = session.pop('provisioned_creds', None)
+
     sql = """
-        SELECT id, username, email, role, full_name, failed_login_attempts,
-               lockout_until, created_at
+        SELECT id, username, email, role, full_name, must_change_password,
+               failed_login_attempts, lockout_until, created_at
         FROM users
     """
     params = []
@@ -37,13 +42,90 @@ def list_users():
     sql += " ORDER BY id ASC"
     users = query_db(sql, params)
 
-    return render_template('admin/users.html', users=users, search_query=search_query)
+    return render_template(
+        'admin/users.html',
+        users=users,
+        search_query=search_query,
+        provisioned_creds=provisioned_creds
+    )
+
+
+@admin_bp.route('/users/create', methods=['GET', 'POST'])
+def create_user():
+    """
+    Admin-only closed enrollment endpoint.
+    Allows Admin to provision a new Doctor or Patient account with an
+    auto-generated temporary password shown once for verbal handover.
+    """
+    if request.method == 'POST':
+        full_name = sanitize_input(request.form.get('full_name', ''))
+        username = sanitize_input(request.form.get('username', '')).lower()
+        email = sanitize_input(request.form.get('email', '')).lower()
+        role = sanitize_input(request.form.get('role', '')).lower()
+
+        if not full_name or not username or not email or not role:
+            flash("All fields (full name, username, email, role) are required.", "danger")
+            return render_template('admin/create_user.html')
+
+        if role not in ['doctor', 'patient']:
+            flash("Invalid role selected. Administrators may provision Doctor or Patient accounts.", "danger")
+            return render_template('admin/create_user.html')
+
+        if not re.match(r'^[a-zA-Z0-9._-]{3,30}$', username):
+            flash("Username must be 3–30 characters (letters, numbers, dots, hyphens, or underscores).", "danger")
+            return render_template('admin/create_user.html')
+
+        if not re.match(r'^[\w\.-]+@[\w\.-]+\.\w+$', email):
+            flash("Please enter a valid email address.", "danger")
+            return render_template('admin/create_user.html')
+
+        existing = query_db(
+            "SELECT id FROM users WHERE username = ? OR email = ?",
+            (username, email),
+            one=True
+        )
+        if existing:
+            flash("An account with that username or email already exists.", "warning")
+            return render_template('admin/create_user.html')
+
+        temp_password = generate_temp_password()
+        salt = bcrypt.gensalt(rounds=12)
+        password_hash = bcrypt.hashpw(temp_password.encode('utf-8'), salt).decode('utf-8')
+
+        execute_db(
+            """
+            INSERT INTO users (username, email, password_hash, role, full_name, must_change_password)
+            VALUES (?, ?, ?, ?, ?, 1)
+            """,
+            (username, email, password_hash, role, full_name)
+        )
+
+        log_security_event(
+            action="ADMIN_USER_PROVISIONED",
+            details=f"Admin {session.get('username')} provisioned {role} account '{username}' ({email})",
+            status="SUCCESS",
+            user_id=session.get('user_id')
+        )
+
+        session['provisioned_creds'] = {
+            'full_name': full_name,
+            'username': username,
+            'temp_password': temp_password,
+            'role': role
+        }
+        return redirect(url_for('admin.list_users'))
+
+    return render_template('admin/create_user.html')
 
 
 @admin_bp.route('/users/<int:user_id>/unlock', methods=['POST'])
 def unlock_user(user_id: int):
     """Admin function to unlock a locked account after security review."""
-    target_user = query_db("SELECT id, username, failed_login_attempts, lockout_until FROM users WHERE id = ?", (user_id,), one=True)
+    target_user = query_db(
+        "SELECT id, username, failed_login_attempts, lockout_until FROM users WHERE id = ?",
+        (user_id,),
+        one=True
+    )
     if not target_user:
         flash("Target user not found.", "warning")
         return redirect(url_for('admin.list_users'))
@@ -61,40 +143,6 @@ def unlock_user(user_id: int):
     )
 
     flash(f"Account '{target_user['username']}' has been unlocked.", "success")
-    return redirect(url_for('admin.list_users'))
-
-
-@admin_bp.route('/users/<int:user_id>/change-role', methods=['POST'])
-def change_user_role(user_id: int):
-    """Admin function to promote or reassign user roles."""
-    new_role = sanitize_input(request.form.get('role', '')).lower()
-    
-    if new_role not in ['patient', 'doctor', 'admin']:
-        flash("Invalid role selection.", "danger")
-        return redirect(url_for('admin.list_users'))
-
-    target_user = query_db("SELECT id, username, role FROM users WHERE id = ?", (user_id,), one=True)
-    if not target_user:
-        flash("Target user not found.", "warning")
-        return redirect(url_for('admin.list_users'))
-
-    # Security check: Prevent demoting the current logged-in admin if they are the only admin
-    if target_user['role'] == 'admin' and new_role != 'admin':
-        admin_count = query_db("SELECT COUNT(*) FROM users WHERE role = 'admin'", one=True)[0]
-        if admin_count <= 1:
-            flash("Cannot demote the only remaining system administrator.", "danger")
-            return redirect(url_for('admin.list_users'))
-
-    execute_db("UPDATE users SET role = ? WHERE id = ?", (new_role, user_id))
-
-    log_security_event(
-        action="ADMIN_ROLE_CHANGE",
-        details=f"Admin {session.get('username')} changed role of '{target_user['username']}' from '{target_user['role']}' to '{new_role}'",
-        status="SUCCESS",
-        user_id=session.get('user_id')
-    )
-
-    flash(f"Role for '{target_user['username']}' updated to '{new_role}'.", "success")
     return redirect(url_for('admin.list_users'))
 
 
@@ -133,7 +181,6 @@ def list_audit_logs():
     sql += " ORDER BY a.id DESC LIMIT 150"
     logs = query_db(sql, params)
 
-    # Distinct actions for filter dropdown
     distinct_actions = query_db("SELECT DISTINCT action FROM audit_logs ORDER BY action ASC")
 
     return render_template(

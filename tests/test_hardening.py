@@ -5,17 +5,18 @@ from init_db import get_db_connection, create_schema, seed_database
 import tempfile
 import os
 
+
 def test_csrf_protection_rejects_missing_token():
     """
     CSRF Security Test:
-    When CSRF is enabled (production mode), any state-changing POST request
-    lacking a valid CSRF token must be rejected with HTTP 400 Bad Request.
+    When CSRF is enabled, any state-changing POST request lacking a valid
+    CSRF token must be rejected with HTTP 400 Bad Request.
     """
     db_fd, db_path = tempfile.mkstemp(suffix='.db')
 
     class CSRFTestingConfig(TestingConfig):
         DATABASE_PATH = db_path
-        WTF_CSRF_ENABLED = True  # Strict CSRF enforcement
+        WTF_CSRF_ENABLED = True
         SECRET_KEY = 'test-csrf-secret-key-1234567890'
 
     conn = get_db_connection(db_path)
@@ -26,10 +27,9 @@ def test_csrf_protection_rejects_missing_token():
     app = create_app(CSRFTestingConfig)
     client = app.test_client()
 
-    # Attempt to post login without CSRF token
     response = client.post('/auth/login', data={
-        'username': 'dr_smith',
-        'password': 'DoctorPass123!@#'
+        'username': 'dr.mehta',
+        'password': 'MehtaDoc99!@#'
     })
 
     assert response.status_code == 400
@@ -45,17 +45,13 @@ def test_custom_404_page(client):
     response = client.get('/non-existent-secret-path')
     assert response.status_code == 404
     assert b"Page Not Found" in response.data
-    # Ensure no internal python stack traces or directory paths are exposed
     assert b"Traceback" not in response.data
     assert b"werkzeug" not in response.data
 
 
 def test_custom_403_page(client):
     """Verify unauthorized access triggers custom 403 page."""
-    # Attempting to access admin without login
-    response = client.get('/admin/users')
-    # Should redirect to login with warning, or abort 403 when authenticated without role
-    client.post('/auth/login', data={'username': 'john_doe', 'password': 'PatientPass123!@#'}, follow_redirects=True)
+    client.post('/auth/login', data={'username': 'liam.oconnor', 'password': 'OConnorPat99!@#'}, follow_redirects=True)
     res = client.get('/admin/users')
     assert res.status_code == 403
     assert b"Access Denied" in res.data
@@ -65,14 +61,13 @@ def test_custom_403_page(client):
 def test_custom_500_error_suppresses_stack_trace():
     """
     Information Leakage Defense Test:
-    Even if an unhandled internal exception is raised, the application must
-    suppress stack traces and display the generic 500 template.
+    Unhandled internal exceptions must suppress stack traces and render 500.html.
     """
     db_fd, db_path = tempfile.mkstemp(suffix='.db')
 
     class ErrorTestingConfig(TestingConfig):
         DATABASE_PATH = db_path
-        TESTING = False  # Set to False so Flask error handlers catch exceptions instead of propagating
+        TESTING = False
         PROPAGATE_EXCEPTIONS = False
 
     conn = get_db_connection(db_path)
@@ -82,7 +77,6 @@ def test_custom_500_error_suppresses_stack_trace():
 
     app = create_app(ErrorTestingConfig)
 
-    # Add a temporary test route that triggers an unhandled zero division
     @app.route('/test-crash')
     def test_crash():
         return 1 / 0

@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% block title %}Add New User — PulseDesk Admin{% endblock %}
+
+{% block content %}
+<div class="row justify-content-center">
+    <div class="col-md-7 col-lg-6">
+        <div class="panel panel-accent p-4">
+            <div class="d-flex justify-content-between align-items-center mb-2">
+                <h4 class="mb-0 fw-bold">Provision New User</h4>
+                <a href="{{ url_for('admin.list_users') }}" class="btn btn-outline-secondary btn-sm">&larr; Back</a>
+            </div>
+            <p class="text-muted small mb-3">
+                Create a Doctor or Patient account. A secure temporary password will be generated once for verbal handover.
+            </p>
+
+            <form method="POST" action="{{ url_for('admin.create_user') }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+                <div class="mb-3">
+                    <label for="full_name" class="form-label small fw-semibold">Full Name</label>
+                    <input type="text" class="form-control" id="full_name" name="full_name" required placeholder="e.g. Dr. Elena Vance">
+                </div>
+
+                <div class="mb-3">
+                    <label for="username" class="form-label small fw-semibold">Username</label>
+                    <input type="text" class="form-control" id="username" name="username" required placeholder="e.g. dr.vance">
+                </div>
+
+                <div class="mb-3">
+                    <label for="email" class="form-label small fw-semibold">Email Address</label>
+                    <input type="email" class="form-control" id="email" name="email" required placeholder="elena.vance@pulsedesk.clinic">
+                </div>
+
+                <div class="mb-3">
+                    <label for="role" class="form-label small fw-semibold">Assign Role</label>
+                    <select class="form-select" id="role" name="role" required>
+                        <option value="patient">Patient</option>
+                        <option value="doctor">Doctor</option>
+                    </select>
+                </div>
+
+                <div class="d-flex justify-content-end gap-2 mt-4">
+                    <a href="{{ url_for('admin.list_users') }}" class="btn btn-outline-secondary">Cancel</a>
+                    <button type="submit" class="btn btn-teal">Create User &amp; Generate Password</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+{% endblock %}

@@ -1,15 +1,17 @@
 """
-MedVault - Database Initialization & Seed Script
+PulseDesk - Database Initialization & Seed Script
 Creates tables with strict constraints, foreign keys, and indexes.
-Seeds default demonstration accounts with pre-hashed credentials.
+Seeds default realistic clinical accounts with pre-hashed bcrypt credentials.
 """
 
 import sqlite3
 import os
 import bcrypt
-from datetime import datetime
 
-DATABASE_NAME = os.environ.get("DATABASE_PATH", os.path.join(os.path.dirname(os.path.abspath(__file__)), "medvault.db"))
+DATABASE_NAME = os.environ.get(
+    "DATABASE_PATH",
+    os.path.join(os.path.dirname(os.path.abspath(__file__)), "pulsedesk.db")
+)
 
 
 def get_db_connection(db_path=DATABASE_NAME):
@@ -30,7 +32,7 @@ def create_schema(conn):
     """Create normalized relational tables."""
     cursor = conn.cursor()
 
-    # 1. Users table (Strict RBAC, lockout protection)
+    # 1. Users table (Strict RBAC, lockout protection, first-time password flag)
     cursor.execute("""
     CREATE TABLE IF NOT EXISTS users (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -39,13 +41,14 @@ def create_schema(conn):
         password_hash TEXT NOT NULL,
         role TEXT NOT NULL CHECK(role IN ('admin', 'doctor', 'patient')),
         full_name TEXT NOT NULL,
+        must_change_password INTEGER NOT NULL DEFAULT 0,
         failed_login_attempts INTEGER NOT NULL DEFAULT 0,
         lockout_until TEXT DEFAULT NULL,
         created_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP)
     );
     """)
 
-    # 2. Medical Records table (Sensitive CRUD entity)
+    # 2. Medical Records table (Sensitive CRUD entity with soft-delete support)
     cursor.execute("""
     CREATE TABLE IF NOT EXISTS medical_records (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -87,52 +90,50 @@ def create_schema(conn):
 
 
 def seed_database(conn, rounds: int = 12):
-    """Seed initial demonstration accounts and sample medical records."""
+    """Seed initial realistic clinical accounts and sample medical records."""
     cursor = conn.cursor()
 
-    # Verify if users already exist
     cursor.execute("SELECT COUNT(*) FROM users;")
     if cursor.fetchone()[0] > 0:
         print("[*] Database already populated. Skipping seed.")
         return
 
-    print(f"[*] Seeding default demonstration accounts with bcrypt hashes (work factor {rounds})...")
+    print(f"[*] Seeding PulseDesk accounts with bcrypt hashes (work factor {rounds})...")
 
     default_users = [
-        ("admin", "admin@medvault.local", hash_password("AdminPass123!@#", rounds=rounds), "admin", "System Administrator"),
-        ("dr_smith", "dr.smith@medvault.local", hash_password("DoctorPass123!@#", rounds=rounds), "doctor", "Dr. Alice Smith, MD"),
-        ("dr_patel", "dr.patel@medvault.local", hash_password("DoctorPass123!@#", rounds=rounds), "doctor", "Dr. Rajesh Patel, MD"),
-        ("john_doe", "john.doe@example.com", hash_password("PatientPass123!@#", rounds=rounds), "patient", "Johnathan Doe"),
-        ("jane_roe", "jane.roe@example.com", hash_password("PatientPass123!@#", rounds=rounds), "patient", "Jane Roe"),
+        ("nadia.brennan", "nadia.brennan@pulsedesk.clinic", hash_password("AdminClinic99!@#", rounds=rounds), "admin", "Nadia Brennan", 0),
+        ("dr.mehta", "k.mehta@pulsedesk.clinic", hash_password("MehtaDoc99!@#", rounds=rounds), "doctor", "Dr. Kabir Mehta, MD", 0),
+        ("dr.murphy", "c.murphy@pulsedesk.clinic", hash_password("MurphyDoc99!@#", rounds=rounds), "doctor", "Dr. Ciara Murphy, MD", 0),
+        ("liam.oconnor", "liam.oconnor@mail.example", hash_password("OConnorPat99!@#", rounds=rounds), "patient", "Liam O'Connor", 0),
+        ("priya.nair", "priya.nair@mail.example", hash_password("NairPat99!@#", rounds=rounds), "patient", "Priya Nair", 0),
     ]
 
     cursor.executemany("""
-    INSERT INTO users (username, email, password_hash, role, full_name)
-    VALUES (?, ?, ?, ?, ?);
+    INSERT INTO users (username, email, password_hash, role, full_name, must_change_password)
+    VALUES (?, ?, ?, ?, ?, ?);
     """, default_users)
 
-    # Retrieve patient and doctor IDs
-    cursor.execute("SELECT id FROM users WHERE username = 'john_doe'")
-    john_id = cursor.fetchone()[0]
+    cursor.execute("SELECT id FROM users WHERE username = 'liam.oconnor'")
+    liam_id = cursor.fetchone()[0]
 
-    cursor.execute("SELECT id FROM users WHERE username = 'jane_roe'")
-    jane_id = cursor.fetchone()[0]
+    cursor.execute("SELECT id FROM users WHERE username = 'priya.nair'")
+    priya_id = cursor.fetchone()[0]
 
-    cursor.execute("SELECT id FROM users WHERE username = 'dr_smith'")
-    dr_smith_id = cursor.fetchone()[0]
+    cursor.execute("SELECT id FROM users WHERE username = 'dr.mehta'")
+    dr_mehta_id = cursor.fetchone()[0]
 
     default_records = [
         (
-            john_id,
-            dr_smith_id,
+            liam_id,
+            dr_mehta_id,
             "Hypertension (Stage 1)",
             "Blood pressure reading 138/88 mmHg. Advised low-sodium diet, regular aerobic exercise, and stress reduction.",
             "Lisinopril 10mg orally once daily.",
             "2026-11-15"
         ),
         (
-            jane_id,
-            dr_smith_id,
+            priya_id,
+            dr_mehta_id,
             "Seasonal Allergic Rhinitis",
             "Patient reports nasal congestion and sneezing. Lungs clear, no signs of bacterial infection.",
             "Cetirizine 10mg once daily as needed; Fluticasone propionate nasal spray.",
@@ -145,14 +146,13 @@ def seed_database(conn, rounds: int = 12):
     VALUES (?, ?, ?, ?, ?, ?);
     """, default_records)
 
-    # Add initial audit log entries
     cursor.execute("""
     INSERT INTO audit_logs (user_id, action, details, ip_address, status)
-    VALUES (1, 'SYSTEM_INIT', 'Database schema initialized and seed records inserted.', '127.0.0.1', 'SUCCESS');
+    VALUES (1, 'SYSTEM_INIT', 'PulseDesk database schema initialized and clinical seed records inserted.', '127.0.0.1', 'SUCCESS');
     """)
 
     conn.commit()
-    print("[+] Database successfully initialized and seeded.")
+    print("[+] PulseDesk database successfully initialized and seeded.")
 
 
 if __name__ == "__main__":

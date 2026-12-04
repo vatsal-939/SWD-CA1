@@ -14,8 +14,9 @@ limiter = Limiter(
     storage_uri="memory://"
 )
 
+
 def create_app(config_class=Config):
-    """Application factory for MedVault."""
+    """Application factory for PulseDesk."""
     app = Flask(__name__)
     app.config.from_object(config_class)
 
@@ -37,19 +38,14 @@ def create_app(config_class=Config):
     # Security Headers Middleware (Defends against Clickjacking, MIME-sniffing, XSS)
     @app.after_request
     def set_security_headers(response):
-        # Defend against clickjacking
         response.headers['X-Frame-Options'] = 'DENY'
-        # Prevent MIME type sniffing
         response.headers['X-Content-Type-Options'] = 'nosniff'
-        # Control Referrer Information
         response.headers['Referrer-Policy'] = 'strict-origin-when-cross-origin'
-        # Enforce Permissions-Policy
         response.headers['Permissions-Policy'] = 'geolocation=(), camera=(), microphone=()'
-        # Content Security Policy (CSP)
         response.headers['Content-Security-Policy'] = (
             "default-src 'self'; "
             "style-src 'self' https://cdn.jsdelivr.net 'unsafe-inline'; "
-            "script-src 'self' https://cdn.jsdelivr.net; "
+            "script-src 'self' https://cdn.jsdelivr.net 'unsafe-inline'; "
             "font-src 'self' https://cdn.jsdelivr.net; "
             "img-src 'self' data:; "
             "object-src 'none'; "
@@ -84,11 +80,12 @@ def create_app(config_class=Config):
     def internal_server_error(e):
         return render_template('errors/500.html'), 500
 
-    # Default index route
     @app.route('/')
     def index():
         from flask import redirect, url_for, session
         if 'user_id' in session:
+            if session.get('must_change_password'):
+                return redirect(url_for('auth.change_password'))
             return redirect(url_for('auth.dashboard'))
         return redirect(url_for('auth.login'))
 

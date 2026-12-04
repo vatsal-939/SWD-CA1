@@ -1,10 +1,10 @@
-# MedVault — Architecture, Requirements & Data Flow Diagrams
+# PulseDesk — Architecture, Requirements & Data Flow Diagrams
 
 This document provides the visual architectural and security diagrams for **Sections 4 (Requirements)** and **5 (Design & Architecture)** of the technical report.
 
 ---
 
-## 1. Use Case Diagram (Role-Based Capabilities)
+## 1. Use Case Diagram (Closed-Enrollment Role Capabilities)
 
 ```mermaid
 flowchart LR
@@ -12,26 +12,27 @@ flowchart LR
     Doctor(["Doctor"])
     Admin(["Administrator"])
 
-    subgraph MedVault["MedVault Secure Portal"]
-        UC1["Register Account (Patient)"]
-        UC2["Authenticate / Logout"]
-        UC3["View Own Medical Records"]
-        UC4["Search Own Records"]
-        UC5["Create Medical Record"]
-        UC6["Edit / Archive Authored Record"]
-        UC7["Manage User Roles & Unlock Accounts"]
+    subgraph PulseDesk["PulseDesk Clinical Portal"]
+        UC1["Sign In / Logout"]
+        UC2["First-Time Forced Password Change"]
+        UC3["View & Search Own Medical Records"]
+        UC4["Enroll New Patient (Temp Password)"]
+        UC5["Create / Edit / Archive / Restore Record"]
+        UC6["Provision Doctor or Patient Account"]
+        UC7["Unlock Locked Accounts"]
         UC8["Inspect Security Audit Logs"]
     end
 
     Patient --> UC1
     Patient --> UC2
     Patient --> UC3
-    Patient --> UC4
 
+    Doctor --> UC1
     Doctor --> UC2
+    Doctor --> UC4
     Doctor --> UC5
-    Doctor --> UC6
 
+    Admin --> UC1
     Admin --> UC2
     Admin --> UC3
     Admin --> UC5
@@ -46,10 +47,10 @@ flowchart LR
 
 ```mermaid
 flowchart TB
-    subgraph Presentation["Presentation / View Layer (Jinja2 + Bootstrap 5)"]
-        UI1["Auth Views (login.html, register.html)"]
-        UI2["Clinical CRUD Views (records/*.html)"]
-        UI3["Admin Views (users.html, audit_logs.html)"]
+    subgraph Presentation["Presentation / View Layer (Jinja2 + Flat Teal Clinical CSS)"]
+        UI1["Auth Views (login.html, change_password.html)"]
+        UI2["Clinical CRUD Views (records/*.html, archived.html, create_patient.html)"]
+        UI3["Admin Views (users.html, create_user.html, audit_logs.html)"]
         UI4["Generic Error Views (400, 403, 404, 429, 500)"]
     end
 
@@ -57,8 +58,8 @@ flowchart TB
         SEC1["CSRFProtect (Flask-WTF)"]
         SEC2["Rate Limiter (Flask-Limiter)"]
         SEC3["HTTP Security Headers (CSP, XFO, nosniff)"]
-        SEC4["Decorators (@login_required, @role_required)"]
-        SEC5["Input Sanitizer (bleach) & Audit Logger"]
+        SEC4["Decorators (@login_required + must_change_password, @role_required)"]
+        SEC5["Input Sanitizer (bleach), secrets Temp PW & Audit Logger"]
     end
 
     subgraph Application["Application / Business Logic Layer (Blueprints)"]
@@ -69,7 +70,7 @@ flowchart TB
 
     subgraph Data["Data / Storage Layer (app/database.py + SQLite)"]
         DB1["Parameterized Query Wrappers (query_db / execute_db)"]
-        DB2[("medvault.db (users, medical_records, audit_logs)")]
+        DB2[("pulsedesk.db (users, medical_records, audit_logs)")]
     end
 
     Presentation --> SecurityMiddleware
@@ -91,9 +92,9 @@ flowchart LR
     end
 
     subgraph TB2["Trust Boundary 2: Application Core"]
-        P2(("2.0\nAuth & Session\nController"))
+        P2(("2.0\nAuth, Lockout &\nPassword Rotation"))
         P3(("3.0\nRBAC & Anti-IDOR\nEnforcer"))
-        P4(("4.0\nMedical Records\nCRUD Engine"))
+        P4(("4.0\nMedical Records CRUD,\nArchive & Restore"))
         P5(("5.0\nSecurity Audit\nLogger"))
     end
 
@@ -103,15 +104,15 @@ flowchart LR
         DS3[("D3: audit_logs")]
     end
 
-    User -- "HTTPS/HTTP Request + CSRF Token" --> P1
+    User -- "HTTP Request + CSRF Token" --> P1
     P1 -- "Sanitized Credentials" --> P2
     P1 -- "Sanitized Action Request" --> P3
-    P2 -- "bcrypt Verify & Lockout Check" --> DS1
-    P2 -- "Auth Events" --> P5
+    P2 -- "bcrypt Verify & must_change_password" --> DS1
+    P2 -- "Auth & Password Events" --> P5
     P3 -- "Authorized Role & Ownership" --> P4
     P3 -- "Blocked / 403 Events" --> P5
     P4 -- "Parameterized SQL (?)" --> DS2
-    P4 -- "CRUD Events" --> P5
+    P4 -- "CRUD & Restore Events" --> P5
     P5 -- "Immutable Insert" --> DS3
     P4 -- "Auto-escaped HTML Response" --> User
 ```
@@ -132,6 +133,7 @@ erDiagram
         text password_hash
         text role "admin | doctor | patient"
         text full_name
+        int must_change_password "0 = personal set, 1 = temp pending"
         int failed_login_attempts
         text lockout_until
         text created_at

@@ -1,29 +1,51 @@
 {% extends "base.html" %}
-{% block title %}Medical Records - MedVault{% endblock %}
+{% block title %}Medical Records — PulseDesk{% endblock %}
 
 {% block content %}
-<div class="d-flex justify-content-between align-items-center mb-4">
+<div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-4">
     <div>
-        <h2 class="mb-1">&#128203; Medical Records</h2>
+        <h3 class="mb-1 fw-bold">Medical Records</h3>
         <p class="text-muted small mb-0">
             {% if session.get('role') == 'patient' %}
                 Confidential personal health history
             {% elif session.get('role') == 'doctor' %}
                 Clinical consultations &amp; prescriptions managed by you
             {% else %}
-                All system-wide medical consultations (Administrator view)
+                System-wide active medical consultations
             {% endif %}
         </p>
     </div>
     {% if session.get('role') in ['doctor', 'admin'] %}
-        <a href="{{ url_for('records.create_record') }}" class="btn btn-primary btn-sm">
-            + New Medical Record
-        </a>
+        <div class="d-flex gap-2">
+            <a href="{{ url_for('records.list_archived_records') }}" class="btn btn-outline-secondary btn-sm">
+                Archived Records
+            </a>
+            <a href="{{ url_for('records.create_patient') }}" class="btn btn-outline-teal btn-sm">
+                + Enroll Patient
+            </a>
+            <a href="{{ url_for('records.create_record') }}" class="btn btn-teal btn-sm">
+                + New Medical Record
+            </a>
+        </div>
     {% endif %}
 </div>
 
-<!-- Search & Filter Card -->
-<div class="card mb-4 p-3 bg-white">
+{% if provisioned_creds %}
+<!-- Fallback visible banner + auto-opened one-time credential pop-up modal -->
+<div class="alert alert-success border d-flex justify-content-between align-items-center mb-3" role="alert">
+    <div>
+        <strong>Patient Enrolled:</strong> {{ provisioned_creds.full_name }} &mdash;
+        Username: <span class="mono-code">{{ provisioned_creds.username }}</span> |
+        Temp Password: <span class="mono-code">{{ provisioned_creds.temp_password }}</span>
+    </div>
+    <button type="button" class="btn btn-sm btn-outline-success" data-bs-toggle="modal" data-bs-target="#credsModal">
+        Show Pop-up
+    </button>
+</div>
+{% endif %}
+
+<!-- Search & Filter Panel -->
+<div class="panel mb-4 p-3">
     <form method="GET" action="{{ url_for('records.list_records') }}" class="row g-2 align-items-center">
         <div class="col-md-9">
             <input type="text" name="q" class="form-control form-control-sm" placeholder="Search by diagnosis, patient name, or notes..." value="{{ search_query }}">
@@ -38,7 +60,7 @@
 </div>
 
 <!-- Records Table -->
-<div class="card bg-white">
+<div class="panel">
     <div class="table-responsive">
         <table class="table table-hover align-middle mb-0">
             <thead class="table-light">
@@ -56,14 +78,14 @@
                 {% if records %}
                     {% for r in records %}
                         <tr>
-                            <td><span class="badge bg-light text-dark border">#{{ r.id }}</span></td>
+                            <td><span class="mono-code">#{{ r.id }}</span></td>
                             <td class="text-nowrap small text-muted">{{ r.record_date }}</td>
                             <td class="fw-semibold">{{ r.patient_name }}</td>
                             <td>{{ r.doctor_name }}</td>
-                            <td><span class="badge bg-info-subtle text-info-emphasis border border-info-subtle">{{ r.diagnosis }}</span></td>
+                            <td><span class="badge bg-light text-dark border">{{ r.diagnosis }}</span></td>
                             <td class="small text-truncate" style="max-width: 200px;">{{ r.prescription }}</td>
                             <td class="text-end text-nowrap">
-                                <a href="{{ url_for('records.view_record', record_id=r.id) }}" class="btn btn-sm btn-outline-primary py-0">View</a>
+                                <a href="{{ url_for('records.view_record', record_id=r.id) }}" class="btn btn-sm btn-outline-teal py-0">View</a>
                                 {% if session.get('role') == 'admin' or (session.get('role') == 'doctor' and session.get('user_id') == r.doctor_id) %}
                                     <a href="{{ url_for('records.edit_record', record_id=r.id) }}" class="btn btn-sm btn-outline-secondary py-0">Edit</a>
                                 {% endif %}
@@ -81,4 +103,52 @@
         </table>
     </div>
 </div>
+
+{% if provisioned_creds %}
+<!-- One-Time Credential Handover Modal -->
+<div class="modal fade" id="credsModal" tabindex="-1" aria-labelledby="credsModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content border-0 shadow">
+            <div class="modal-header bg-dark text-white">
+                <h5 class="modal-title" id="credsModalLabel">Patient Account Provisioned</h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body">
+                <p class="small text-muted mb-3">
+                    Provide these one-time credentials verbally to <strong>{{ provisioned_creds.full_name }}</strong>.
+                    They will be required to set a personal password on first sign-in.
+                </p>
+                <div class="p-3 bg-light border rounded">
+                    <div class="mb-2">
+                        <span class="small text-muted d-block">Role</span>
+                        <span class="role-pill role-patient">{{ provisioned_creds.role }}</span>
+                    </div>
+                    <div class="mb-2">
+                        <span class="small text-muted d-block">Username</span>
+                        <span class="mono-code fs-6 fw-bold">{{ provisioned_creds.username }}</span>
+                    </div>
+                    <div>
+                        <span class="small text-muted d-block">Temporary Password (Shown Once)</span>
+                        <span class="mono-code fs-6 fw-bold text-danger">{{ provisioned_creds.temp_password }}</span>
+                    </div>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-teal btn-sm" data-bs-dismiss="modal">Done</button>
+            </div>
+        </div>
+    </div>
+</div>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+{% if provisioned_creds %}
+<script>
+    document.addEventListener('DOMContentLoaded', function () {
+        var modal = new bootstrap.Modal(document.getElementById('credsModal'));
+        modal.show();
+    });
+</script>
+{% endif %}
 {% endblock %}

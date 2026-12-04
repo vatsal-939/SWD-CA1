@@ -1,71 +1,119 @@
-/* MedVault Modern Defense UI Styling */
+/* PulseDesk — Distinct Flat Clinical Security Theme */
 :root {
-    --mv-primary: #0d6efd;
-    --mv-dark: #1e293b;
-    --mv-light-bg: #f8fafc;
-    --mv-border: #e2e8f0;
+    --pd-teal: #0f4c5c;
+    --pd-teal-dark: #093541;
+    --pd-teal-light: #e6f2f5;
+    --pd-bg: #f4f7f6;
+    --pd-surface: #ffffff;
+    --pd-border: #cbd5e1;
+    --pd-text: #1e293b;
+    --pd-muted: #64748b;
 }
 
 body {
-    background-color: var(--mv-light-bg);
-    color: #334155;
-    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    background-color: var(--pd-bg);
+    color: var(--pd-text);
+    font-family: "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
 }
 
-.navbar {
-    background-color: var(--mv-dark) !important;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+.navbar-pulsedesk {
+    background-color: var(--pd-teal);
+    border-bottom: 3px solid var(--pd-teal-dark);
 }
 
-.navbar-brand {
+.navbar-pulsedesk .navbar-brand {
     font-weight: 700;
-    font-size: 1.25rem;
     letter-spacing: -0.02em;
+    color: #ffffff;
 }
 
-.card {
-    border: 1px solid var(--mv-border);
-    border-radius: 0.625rem;
-    box-shadow: 0 1px 3px 0 rgba(0, 0, 0, 0.05), 0 1px 2px 0 rgba(0, 0, 0, 0.03);
-    transition: box-shadow 0.2s ease-in-out;
+.navbar-pulsedesk .nav-link {
+    color: rgba(255, 255, 255, 0.85);
+    font-weight: 500;
+    font-size: 0.92rem;
 }
 
-.card:hover {
-    box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.08), 0 2px 4px -1px rgba(0, 0, 0, 0.04);
+.navbar-pulsedesk .nav-link:hover {
+    color: #ffffff;
+    text-decoration: underline;
+    text-underline-offset: 4px;
 }
 
-.table > :not(caption) > * > * {
-    padding: 0.75rem 1rem;
-    border-bottom-color: var(--mv-border);
+.main-content {
+    flex: 1;
 }
 
-.table-hover tbody tr:hover {
-    background-color: #f1f5f9;
+.panel {
+    background-color: var(--pd-surface);
+    border: 1px solid var(--pd-border);
+    border-radius: 4px;
 }
 
-.badge {
-    padding: 0.4em 0.65em;
-    font-weight: 600;
-    letter-spacing: 0.025em;
+.panel-accent {
+    border-top: 3px solid var(--pd-teal);
 }
 
 .btn {
+    border-radius: 3px;
     font-weight: 500;
-    border-radius: 0.375rem;
-    transition: all 0.15s ease-in-out;
 }
 
-.security-banner {
-    background-color: #eff6ff;
-    border-left: 4px solid #3b82f6;
-    color: #1e40af;
-    padding: 0.75rem 1rem;
-    border-radius: 0.375rem;
-    font-size: 0.875rem;
+.btn-teal {
+    background-color: var(--pd-teal);
+    border-color: var(--pd-teal-dark);
+    color: #ffffff;
 }
 
-.alert {
-    border-radius: 0.5rem;
-    border: none;
-    box-shadow: 0 1px 3px rgba(0,0,0,0.05);
+.btn-teal:hover {
+    background-color: var(--pd-teal-dark);
+    color: #ffffff;
+}
+
+.btn-outline-teal {
+    border-color: var(--pd-teal);
+    color: var(--pd-teal);
+}
+
+.btn-outline-teal:hover {
+    background-color: var(--pd-teal);
+    color: #ffffff;
+}
+
+.role-pill {
+    font-size: 0.72rem;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    padding: 0.25rem 0.55rem;
+    border-radius: 3px;
+    font-weight: 600;
+}
+
+.role-admin { background-color: #991b1b; color: #ffffff; }
+.role-doctor { background-color: #0f766e; color: #ffffff; }
+.role-patient { background-color: #334155; color: #ffffff; }
+
+.clinical-notice {
+    background-color: var(--pd-teal-light);
+    border-left: 3px solid var(--pd-teal);
+    color: var(--pd-teal-dark);
+    padding: 0.65rem 0.9rem;
+    font-size: 0.85rem;
+    border-radius: 2px;
+}
+
+.mono-code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    background-color: #f1f5f9;
+    padding: 0.15rem 0.4rem;
+    border: 1px solid #e2e8f0;
+    border-radius: 3px;
+    font-size: 0.88em;
+}
+
+.table > :not(caption) > * > * {
+    padding: 0.65rem 0.85rem;
+    border-bottom-color: #e2e8f0;
 }

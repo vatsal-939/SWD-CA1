@@ -1,16 +1,32 @@
 {% extends "base.html" %}
-{% block title %}User Management - MedVault Admin{% endblock %}
+{% block title %}User Management — PulseDesk Admin{% endblock %}
 
 {% block content %}
-<div class="d-flex justify-content-between align-items-center mb-4">
+<div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-4">
     <div>
-        <h2 class="mb-1 text-danger">&#128100; User Management</h2>
-        <p class="text-muted small mb-0">Inspect user accounts, manage RBAC privileges, and handle brute-force account lockouts.</p>
+        <h3 class="mb-1 fw-bold">User Management</h3>
+        <p class="text-muted small mb-0">Provision Doctor or Patient accounts and unlock accounts locked by brute-force protection.</p>
     </div>
+    <a href="{{ url_for('admin.create_user') }}" class="btn btn-teal btn-sm">
+        + Add New User
+    </a>
 </div>
 
-<!-- Search Users Card -->
-<div class="card mb-4 p-3 bg-white">
+{% if provisioned_creds %}
+<div class="alert alert-success border d-flex justify-content-between align-items-center mb-3" role="alert">
+    <div>
+        <strong>Account Provisioned ({{ provisioned_creds.role|upper }}):</strong> {{ provisioned_creds.full_name }} &mdash;
+        Username: <span class="mono-code">{{ provisioned_creds.username }}</span> |
+        Temp Password: <span class="mono-code">{{ provisioned_creds.temp_password }}</span>
+    </div>
+    <button type="button" class="btn btn-sm btn-outline-success" data-bs-toggle="modal" data-bs-target="#credsModal">
+        Show Pop-up
+    </button>
+</div>
+{% endif %}
+
+<!-- Search Users Panel -->
+<div class="panel mb-4 p-3">
     <form method="GET" action="{{ url_for('admin.list_users') }}" class="row g-2 align-items-center">
         <div class="col-md-9">
             <input type="text" name="q" class="form-control form-control-sm" placeholder="Search by username, email, or full name..." value="{{ search_query }}">
@@ -25,7 +41,7 @@
 </div>
 
 <!-- Users Table -->
-<div class="card bg-white">
+<div class="panel">
     <div class="table-responsive">
         <table class="table table-hover align-middle mb-0">
             <thead class="table-light">
@@ -33,25 +49,32 @@
                     <th scope="col">ID</th>
                     <th scope="col">User</th>
                     <th scope="col">Email</th>
-                    <th scope="col">Current Role</th>
+                    <th scope="col">Role</th>
+                    <th scope="col">Password Status</th>
                     <th scope="col">Security Status</th>
-                    <th scope="col">Member Since</th>
-                    <th scope="col" class="text-end">Administrative Actions</th>
+                    <th scope="col" class="text-end">Actions</th>
                 </tr>
             </thead>
             <tbody>
                 {% for u in users %}
                     <tr>
-                        <td><span class="badge bg-light text-dark border">#{{ u.id }}</span></td>
+                        <td><span class="mono-code">#{{ u.id }}</span></td>
                         <td>
                             <div class="fw-semibold">{{ u.full_name }}</div>
-                            <span class="text-muted small">@{{ u.username }}</span>
+                            <span class="mono-code">{{ u.username }}</span>
                         </td>
                         <td class="small">{{ u.email }}</td>
                         <td>
-                            <span class="badge {% if u.role == 'admin' %}bg-danger{% elif u.role == 'doctor' %}bg-success{% else %}bg-primary{% endif %} text-uppercase">
+                            <span class="role-pill {% if u.role == 'admin' %}role-admin{% elif u.role == 'doctor' %}role-doctor{% else %}role-patient{% endif %}">
                                 {{ u.role }}
                             </span>
+                        </td>
+                        <td class="small">
+                            {% if u.must_change_password %}
+                                <span class="badge bg-warning text-dark">Temp (Pending Change)</span>
+                            {% else %}
+                                <span class="badge bg-light text-dark border">Personal Set</span>
+                            {% endif %}
                         </td>
                         <td>
                             {% if u.lockout_until %}
@@ -60,30 +83,20 @@
                             {% elif u.failed_login_attempts > 0 %}
                                 <span class="badge bg-warning text-dark">{{ u.failed_login_attempts }} Failed Attempt(s)</span>
                             {% else %}
-                                <span class="badge bg-success-subtle text-success-emphasis border border-success-subtle">Normal</span>
+                                <span class="badge bg-success-subtle text-success-emphasis border border-success-subtle">Active</span>
                             {% endif %}
                         </td>
-                        <td class="small text-muted">{{ u.created_at }}</td>
                         <td class="text-end text-nowrap">
-                            <!-- Unlock Button if locked -->
                             {% if u.lockout_until or u.failed_login_attempts > 0 %}
                                 <form method="POST" action="{{ url_for('admin.unlock_user', user_id=u.id) }}" class="d-inline">
                                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                                     <button type="submit" class="btn btn-sm btn-outline-warning py-0" title="Reset failed attempts & unlock">
-                                        Unlock
+                                        Unlock Account
                                     </button>
                                 </form>
+                            {% else %}
+                                <span class="small text-muted">&mdash;</span>
                             {% endif %}
-
-                            <!-- Role Change Form Dropdown -->
-                            <form method="POST" action="{{ url_for('admin.change_user_role', user_id=u.id) }}" class="d-inline ms-1">
-                                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                                <select name="role" class="form-select form-select-sm d-inline-block w-auto py-0" onchange="this.form.submit()">
-                                    <option value="patient" {% if u.role == 'patient' %}selected{% endif %}>Patient</option>
-                                    <option value="doctor" {% if u.role == 'doctor' %}selected{% endif %}>Doctor</option>
-                                    <option value="admin" {% if u.role == 'admin' %}selected{% endif %}>Admin</option>
-                                </select>
-                            </form>
                         </td>
                     </tr>
                 {% endfor %}
@@ -91,4 +104,54 @@
         </table>
     </div>
 </div>
+
+{% if provisioned_creds %}
+<!-- One-Time Credential Handover Modal -->
+<div class="modal fade" id="credsModal" tabindex="-1" aria-labelledby="credsModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content border-0 shadow">
+            <div class="modal-header bg-dark text-white">
+                <h5 class="modal-title" id="credsModalLabel">New User Credentials</h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body">
+                <p class="small text-muted mb-3">
+                    Provide these one-time credentials verbally to <strong>{{ provisioned_creds.full_name }}</strong>.
+                    On first sign-in, they will be prompted to replace the temporary password with their own choice.
+                </p>
+                <div class="p-3 bg-light border rounded">
+                    <div class="mb-2">
+                        <span class="small text-muted d-block">Assigned Role</span>
+                        <span class="role-pill {% if provisioned_creds.role == 'doctor' %}role-doctor{% else %}role-patient{% endif %}">
+                            {{ provisioned_creds.role }}
+                        </span>
+                    </div>
+                    <div class="mb-2">
+                        <span class="small text-muted d-block">Username</span>
+                        <span class="mono-code fs-6 fw-bold">{{ provisioned_creds.username }}</span>
+                    </div>
+                    <div>
+                        <span class="small text-muted d-block">Temporary Password (Shown Once)</span>
+                        <span class="mono-code fs-6 fw-bold text-danger">{{ provisioned_creds.temp_password }}</span>
+                    </div>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-teal btn-sm" data-bs-dismiss="modal">Done</button>
+            </div>
+        </div>
+    </div>
+</div>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+{% if provisioned_creds %}
+<script>
+    document.addEventListener('DOMContentLoaded', function () {
+        var modal = new bootstrap.Modal(document.getElementById('credsModal'));
+        modal.show();
+    });
+</script>
+{% endif %}
 {% endblock %}
